@@ -357,6 +357,12 @@ button.btn:focus-visible { outline: 2px solid var(--ink); outline-offset: 2px; }
  <div style="display:flex;gap:6px;margin-top:6px"><input id="mpRoom" value="BLOCKFIELD" maxlength="20" placeholder="방 코드" style="min-width:0;flex:1;padding:8px;border-radius:6px;border:1px solid #789;background:#101820;color:white"><input id="mpName" value="플레이어" maxlength="12" placeholder="닉네임" style="min-width:0;width:90px;padding:8px;border-radius:6px;border:1px solid #789;background:#101820;color:white"></div>
  <div style="display:flex;justify-content:space-between;align-items:center;margin-top:7px"><small id="mpPlayers">접속 전</small><button id="mpDisconnect" style="padding:6px 9px">연결 해제</button></div>
  <small style="display:block;color:#c4d0dc;margin-top:7px;line-height:1.4">Render 서버 주소와 방 코드를 입력하세요. 친구도 같은 서버·방 코드로 접속해야 합니다.</small>
+  <div id="mpRoster" style="margin-top:8px;padding-top:8px;border-top:1px solid #536477"><b>👥 접속 플레이어</b><div id="mpPlayerList" style="margin-top:5px;color:#dce8f2">아직 접속자가 없습니다.</div></div>
+</div>
+<div id="mpChat" style="position:fixed;z-index:49;left:12px;bottom:12px;width:min(330px,calc(100vw - 24px));height:260px;display:flex;flex-direction:column;background:#17212bee;color:#fff;border:1px solid #607080;border-radius:12px;padding:10px;font:13px system-ui;box-shadow:0 8px 28px #0008">
+ <div style="display:flex;justify-content:space-between;align-items:center"><b>💬 멀티 채팅</b><small id="mpChatState" style="color:#ffc86b">서버 연결 필요</small></div>
+ <div id="mpChatLog" aria-live="polite" style="flex:1;overflow:auto;margin:8px 0;padding:7px;background:#0d151dcc;border-radius:7px;line-height:1.5;overflow-wrap:anywhere"><div style="color:#9fb0c0">같은 서버와 방에 접속한 플레이어끼리 대화할 수 있어요.</div></div>
+ <form id="mpChatForm" style="display:flex;gap:6px"><input id="mpChatInput" maxlength="180" autocomplete="off" placeholder="메시지 입력…" style="min-width:0;flex:1;padding:8px;border-radius:6px;border:1px solid #789;background:#101820;color:white"><button type="submit" style="padding:8px 11px">전송</button></form>
 </div>
 
 <script src="https://cdnjs.cloudflare.com/ajax/libs/three.js/r128/three.min.js"></script>
@@ -808,6 +814,28 @@ button.btn:focus-visible { outline: 2px solid var(--ink); outline-offset: 2px; }
      Online multiplayer (Render WebSocket server)
      ===================================================================== */
   var mpSocket = null, mpId = '', mpRoom = '', mpPeers = {}, mpLastSend = 0, mpApplying = false;
+  var mpRosterNames = {};
+  function mpRenderRoster(){
+    var el=document.getElementById('mpPlayerList'); if(!el)return;
+    var names=[]; if(mpSocket&&mpSocket.readyState===1) names.push({id:mpId,name:(document.getElementById('mpName').value.trim()||'플레이어')+' (나)'});
+    Object.keys(mpRosterNames).forEach(function(id){if(id!==mpId)names.push({id:id,name:mpRosterNames[id]});});
+    el.textContent='';
+    if(!names.length){el.textContent='아직 접속자가 없습니다.';return;}
+    names.forEach(function(p){var row=document.createElement('div');row.style.cssText='padding:3px 0';row.textContent='● '+p.name;el.appendChild(row);});
+  }
+  function mpChatLine(name,message,system){
+    var log=document.getElementById('mpChatLog'),row=document.createElement('div');
+    row.style.cssText='margin:2px 0;'+(system?'color:#9fb0c0;font-style:italic':'');
+    if(system) row.textContent=message;
+    else {var who=document.createElement('b');who.textContent=name+': ';row.appendChild(who);row.appendChild(document.createTextNode(message));}
+    log.appendChild(row);log.scrollTop=log.scrollHeight;
+  }
+  document.getElementById('mpChatForm').addEventListener('submit',function(e){
+    e.preventDefault();var input=document.getElementById('mpChatInput'),message=input.value.trim();
+    if(!message)return;if(!mpSocket||mpSocket.readyState!==1){mpChatLine('','서버에 연결한 뒤 채팅할 수 있어요.',true);return;}
+    mpSend({type:'chat',message:message});input.value='';
+  });
+
   var mpStatusEl = document.getElementById('mpStatus'), mpPlayersEl = document.getElementById('mpPlayers');
   function mpSend(data) { if (mpSocket && mpSocket.readyState === 1) mpSocket.send(JSON.stringify(data)); }
   function mpStatus(s, detail) { mpStatusEl.textContent = s; mpPlayersEl.textContent = detail || '접속 전'; }
@@ -872,23 +900,26 @@ button.btn:focus-visible { outline: 2px solid var(--ink); outline-offset: 2px; }
     if(!/^wss?:\/\//i.test(url)){toast('Render 서버 주소를 wss:// 또는 ws://로 입력하세요');return;}
     if(mpSocket){try{mpSocket.close();}catch(e){}}
     try{mpSocket=new WebSocket(url);}catch(e){toast('서버 주소를 확인하세요');return;} mpRoom=room; mpStatus('연결 중…');
-    mpSocket.onopen=function(){mpSend({type:'join',room:room,name:name,seed:seed});mpStatus('연결됨','방 '+room+' · 접속 중');toast('멀티플레이 서버에 연결됨');};
+    mpSocket.onopen=function(){mpSend({type:'join',room:room,name:name,seed:seed});mpStatus('연결됨','방 '+room+' · 접속 중');document.getElementById('mpChatState').textContent='연결 중';mpRosterNames={};mpRenderRoster();toast('멀티플레이 서버에 연결됨');};
     mpSocket.onmessage=function(ev){var m;try{m=JSON.parse(ev.data);}catch(e){return;}
       if(m.type==='welcome'){mpId=m.id||'';mpApplyWorld(m);}
       else if(m.type==='world'){mpApplyWorld(m);}
-      else if(m.type==='playerJoined'){if(m.id!==mpId&&!mpPeers[m.id])mpMakeAvatar(m.id,m.name||'플레이어');}
-      else if(m.type==='players'){(m.players||[]).forEach(function(p){if(p.id!==mpId&&!mpPeers[p.id])mpMakeAvatar(p.id,p.name||'플레이어');});mpStatus('온라인', '방 '+mpRoom+' · '+(m.players.length+1)+'명');}
-      else if(m.type==='playerLeft'){mpRemove(m.id);}
+      else if(m.type==='playerJoined'){if(m.id!==mpId&&!mpPeers[m.id])mpMakeAvatar(m.id,m.name||'플레이어');mpRosterNames[m.id]=m.name||'플레이어';mpRenderRoster();mpChatLine('',(m.name||'플레이어')+' 님이 들어왔습니다.',true);}
+      else if(m.type==='players'){mpRosterNames={};(m.players||[]).forEach(function(p){if(p.id!==mpId&&!mpPeers[p.id])mpMakeAvatar(p.id,p.name||'플레이어');if(p.id!==mpId)mpRosterNames[p.id]=p.name||'플레이어';});mpStatus('온라인', '방 '+mpRoom+' · '+(m.players.length+1)+'명');document.getElementById('mpChatState').textContent='온라인';mpRenderRoster();}
+      else if(m.type==='playerLeft'){var leftName=mpRosterNames[m.id]||'플레이어';mpRemove(m.id);delete mpRosterNames[m.id];mpRenderRoster();mpChatLine('',leftName+' 님이 나갔습니다.',true);}
       else if(m.type==='pos'){if(m.id!==mpId){if(!mpPeers[m.id])mpMakeAvatar(m.id,m.name||'플레이어');var p=mpPeers[m.id];p.target=m;p.name=m.name||p.name;}}
       else if(m.type==='block'){mpApplying=true;ensureChunk(m.x>>4,m.z>>4);setBlock(m.x|0,m.y|0,m.z|0,m.block|0);mpApplying=false;}
+      else if(m.type==='chat'){mpChatLine(m.name||'플레이어',String(m.message||''),false);}
+      else if(m.type==='tpResult'){if(m.ok&&Number.isFinite(m.x)&&Number.isFinite(m.y)&&Number.isFinite(m.z)){P.x=m.x;P.y=m.y;P.z=m.z;P.vx=P.vy=P.vz=0;P.onGround=false;spawnGrace=1.2;toast((m.name||'플레이어')+' 근처로 랜덤 이동!');}else{toast(m.message||'이동할 다른 플레이어가 없습니다');}}
       else if(m.type==='notice'){toast(m.text||'서버 알림');}
       else if(m.type==='error'){toast(m.message||'멀티플레이 오류');}
     };
-    mpSocket.onclose=function(){Object.keys(mpPeers).forEach(mpRemove);mpId='';mpStatus('오프라인','연결 끊김');};
+    mpSocket.onclose=function(){Object.keys(mpPeers).forEach(mpRemove);mpRosterNames={};mpId='';mpStatus('오프라인','연결 끊김');document.getElementById('mpChatState').textContent='서버 연결 필요';mpRenderRoster();};
     mpSocket.onerror=function(){mpStatus('오류','서버 연결 실패');toast('서버에 연결할 수 없습니다');};
   }
   document.getElementById('mpConnect').addEventListener('click',mpConnect);
   document.getElementById('mpDisconnect').addEventListener('click',function(){if(mpSocket)mpSocket.close();});
+  document.getElementById('mpName').addEventListener('input',mpRenderRoster);
   function mpTick(dt) {
     if(mpSocket&&mpSocket.readyState===1){mpLastSend+=dt;if(mpLastSend>=0.1){mpLastSend=0;mpSend({type:'pos',x:P.x,y:P.y,z:P.z,yaw:P.yaw,pitch:P.pitch,name:document.getElementById('mpName').value.slice(0,12)});}}
     Object.keys(mpPeers).forEach(function(id){var p=mpPeers[id];if(p.target){var t=p.target;var ox=p.group.position.x,oz=p.group.position.z;p.group.position.x+=(t.x-p.group.position.x)*Math.min(1,dt*12);p.group.position.y+=(t.y-p.group.position.y)*Math.min(1,dt*12);p.group.position.z+=(t.z-p.group.position.z)*Math.min(1,dt*12);p.group.rotation.y=t.yaw||0;var moving=Math.hypot(p.group.position.x-ox,p.group.position.z-oz)>0.002;if(moving){p.walk+=dt*9;}else{p.walk*=Math.max(0,1-dt*8);}var swing=Math.sin(p.walk)*0.48;p.legL.rotation.x=swing;p.legR.rotation.x=-swing;p.armL.rotation.x=-swing*0.72;p.armR.rotation.x=swing*0.72;}});
@@ -1667,6 +1698,7 @@ button.btn:focus-visible { outline: 2px solid var(--ink); outline-offset: 2px; }
   }, { passive: true });
 
   var BLOCKED = { Space: 1, ArrowUp: 1, ArrowDown: 1, ArrowLeft: 1, ArrowRight: 1 };
+  var tpCombo = ['KeyW','KeyW','KeyR','KeyT','KeyU'], tpProgress = 0, tpLastKeyAt = 0;
   document.addEventListener('keydown', function (e) {
     if (state === 'craft') {
       if (e.code === 'KeyC') { e.preventDefault(); closeCraft(); }
@@ -1678,6 +1710,11 @@ button.btn:focus-visible { outline: 2px solid var(--ink); outline-offset: 2px; }
     if (e.code === 'Escape' && dragMode) { setState('menu'); return; }
     keys[e.code] = true;
     if (e.repeat) return;
+    if (['KeyW','KeyR','KeyT','KeyU'].includes(e.code)) {
+      var now=Date.now(); if(now-tpLastKeyAt>2500) tpProgress=0; tpLastKeyAt=now;
+      if(e.code===tpCombo[tpProgress]) { tpProgress++; if(tpProgress===tpCombo.length){tpProgress=0; if(mpSocket&&mpSocket.readyState===1){mpSend({type:'tpRandom'});toast('랜덤 플레이어 찾는 중…');}else toast('먼저 멀티플레이 서버에 접속하세요');} }
+      else {tpProgress=(e.code===tpCombo[0]?1:0);}
+    }
     if (e.code === 'KeyF') {
       if (mode === 'creative') { P.fly = !P.fly; P.vy = 0; P.airTop = null; toast(P.fly ? '비행 켜짐' : '비행 꺼짐'); }
       else toast('비행은 창작 모드에서만 됩니다');
